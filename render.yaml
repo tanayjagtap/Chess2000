@@ -1,0 +1,31 @@
+databases:
+  - name: chess2000-db
+    databaseName: chess2000
+    user: chess2000
+    plan: free
+
+services:
+  - type: web
+    name: chess2000-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: chess2000-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: STOCKFISH_PATH
+        value: /usr/games/stockfish
+      - key: ENGINE_HASH_MB
+        value: "32"
+      - key: ENGINE_THREADS
+        value: "1"
+      - key: MAX_CONCURRENT_ENGINES
+        value: "1"
+      - key: ENVIRONMENT
+        value: production
