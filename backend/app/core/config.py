@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from typing import Dict, List
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,6 +15,8 @@ def _default_stockfish_path() -> str:
         BASE_DIR / "bin" / "stockfish" / "stockfish" / "stockfish-windows-x86-64-universal.exe",
         BASE_DIR / "bin" / "stockfish" / "stockfish-windows-x86-64-universal.exe",
         BASE_DIR / "bin" / "stockfish" / "stockfish.exe",
+        Path("/usr/games/stockfish"),
+        Path("/usr/bin/stockfish"),
     ]
     for path in candidates:
         if path.exists():
@@ -35,6 +37,15 @@ class Settings(BaseSettings):
     API_PREFIX: str = "/api"
 
     DATABASE_URL: str = "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/chess2000"
+
+    @model_validator(mode="after")
+    def _normalize_database_url(self) -> "Settings":
+        url = self.DATABASE_URL.strip()
+        if url.startswith("postgres://"):
+            self.DATABASE_URL = "postgresql+psycopg://" + url[len("postgres://") :]
+        elif url.startswith("postgresql://"):
+            self.DATABASE_URL = "postgresql+psycopg://" + url[len("postgresql://") :]
+        return self
 
     SECRET_KEY: str = "chess2000-dev-jwt-secret-change-in-production-9f8a7c6b5d"
     ENCRYPTION_KEY: str = ""
