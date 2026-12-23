@@ -150,7 +150,7 @@ class StockfishUCIProcess:
             creationflags=creation_flags,
         )
         self._send("uci")
-        deadline = time.monotonic() + 10.0
+        deadline = time.monotonic() + 30.0
         while time.monotonic() < deadline:
             line = self._readline(timeout=1.0)
             if line is None:
@@ -169,7 +169,7 @@ class StockfishUCIProcess:
         self._send(f"setoption name Hash value {self.hash_mb}")
         self._send(f"setoption name Threads value {self.threads}")
         self._send("setoption name MultiPV value 3")
-        self._wait_ready(timeout=5.0)
+        self._wait_ready(timeout=15.0)
 
     def _send(self, cmd: str) -> None:
         if self._proc is None or self._proc.stdin is None:
