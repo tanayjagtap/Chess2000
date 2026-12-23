@@ -8,7 +8,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN grep -v '^xgboost' requirements.txt > /tmp/requirements-slim.txt && \
+    pip install --no-cache-dir -r /tmp/requirements-slim.txt && \
+    rm -f /tmp/requirements-slim.txt
 
 COPY . .
 
