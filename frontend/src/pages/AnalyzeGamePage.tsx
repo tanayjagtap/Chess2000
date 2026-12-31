@@ -71,9 +71,19 @@ export function AnalyzeGamePage() {
   const [sandboxLastMove, setSandboxLastMove] = useState<[Key, Key] | undefined>(undefined);
   const [sandboxCandidates, setSandboxCandidates] = useState<CandidateMove[] | null>(null);
   const [sandboxLoading, setSandboxLoading] = useState(false);
+  const [liveEval, setLiveEval] = useState<{
+    fen: string;
+    eval_cp: number | null;
+    eval_mate: number | null;
+    candidates: CandidateMove[];
+  } | null>(null);
+  const [liveEvalLoading, setLiveEvalLoading] = useState(false);
   const [centerTab, setCenterTab] = useState<"moves" | "summary">("moves");
 
   const pollTimerRef = useRef<number | null>(null);
+  const liveEvalCacheRef = useRef<
+    Map<string, { eval_cp: number | null; eval_mate: number | null; candidates: CandidateMove[] }>
+  >(new Map());
 
   useEffect(() => {
     api.getEngineInfo().then(setEngineInfo).catch(() => {});
@@ -264,12 +274,25 @@ export function AnalyzeGamePage() {
 
   const positionCandidates: CandidateMove[] = useMemo(() => {
     if (sandboxCandidates) return sandboxCandidates;
-    if (moveEvals.length === 0) return [];
-    if (currentPly > 0) {
-      return playedMoveEval?.candidate_moves || [];
+    if (moveEvals.length > 0) {
+      if (currentPly > 0) {
+        return playedMoveEval?.candidate_moves || [];
+      }
+      return moveEvals[0]?.candidate_moves || [];
     }
-    return moveEvals[0]?.candidate_moves || [];
-  }, [sandboxCandidates, moveEvals, currentPly, playedMoveEval]);
+    if (liveEval && liveEval.fen === displayFenFallback()) {
+      return liveEval.candidates;
+    }
+    return [];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sandboxCandidates, moveEvals, currentPly, playedMoveEval, liveEval, selectedGame]);
+
+  function displayFenFallback(): string {
+    if (!selectedGame) return STARTING_FEN;
+    return currentPly === 0
+      ? selectedGame.moves[0]?.fen_before || STARTING_FEN
+      : selectedGame.moves[currentPly - 1]?.fen_after || STARTING_FEN;
+  }
 
   const activeCandidate: CandidateMove | null = useMemo(() => {
     if (selectedCandidateRank === null) return null;
@@ -371,14 +394,96 @@ export function AnalyzeGamePage() {
     }
   };
 
+  const boardTerminal = useMemo(() => {
+    try {
+      const chess = new Chess(displayFen);
+      const isCheckmate = chess.isCheckmate();
+      const isStalemate = chess.isStalemate();
+      const checkmateWinner: "white" | "black" | null = isCheckmate
+        ? chess.turn() === "w"
+          ? "black"
+          : "white"
+        : null;
+      return { isCheckmate, isStalemate, checkmateWinner };
+    } catch {
+      return { isCheckmate: false, isStalemate: false, checkmateWinner: null };
+    }
+  }, [displayFen]);
+
+  const hasStoredGameEval =
+    currentPly === 0 ? moveEvals.length > 0 : Boolean(playedMoveEval);
+  const isJobActive =
+    jobStatus?.status === "queued" || jobStatus?.status === "running";
+
+  useEffect(() => {
+    if (
+      !selectedGame ||
+      isJobActive ||
+      isPlaying ||
+      sandboxFen ||
+      hasStoredGameEval ||
+      boardTerminal.isCheckmate ||
+      boardTerminal.isStalemate
+    ) {
+      return;
+    }
+
+    const cached = liveEvalCacheRef.current.get(displayFen);
+    if (cached) {
+      setLiveEval({ fen: displayFen, ...cached });
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setLiveEvalLoading(true);
+      try {
+        const res = await api.analyzePosition({
+          fen: displayFen,
+          depth: 10,
+          time_limit_ms: 450,
+          multipv: 3,
+        });
+        if (cancelled) return;
+        const entry = {
+          eval_cp: res.eval_cp ?? res.candidates[0]?.eval_cp ?? null,
+          eval_mate: res.eval_mate ?? res.candidates[0]?.eval_mate ?? null,
+          candidates: res.candidates,
+        };
+        liveEvalCacheRef.current.set(displayFen, entry);
+        setLiveEval({ fen: displayFen, ...entry });
+      } catch {
+        // Silent fallback if engine is busy
+      } finally {
+        if (!cancelled) setLiveEvalLoading(false);
+      }
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    selectedGame,
+    displayFen,
+    isJobActive,
+    isPlaying,
+    sandboxFen,
+    hasStoredGameEval,
+    boardTerminal.isCheckmate,
+    boardTerminal.isStalemate,
+  ]);
+
   const currentEvalCp = activeCandidate
     ? activeCandidate.eval_cp
     : sandboxCandidates?.[0]?.eval_cp ??
-      (currentPly === 0 ? moveEvals[0]?.eval_before_cp : playedMoveEval?.eval_after_cp);
+      (currentPly === 0 ? moveEvals[0]?.eval_before_cp : playedMoveEval?.eval_after_cp) ??
+      (liveEval?.fen === displayFen ? liveEval.eval_cp : undefined);
   const currentEvalMate = activeCandidate
     ? activeCandidate.eval_mate
     : sandboxCandidates?.[0]?.eval_mate ??
-      (currentPly === 0 ? moveEvals[0]?.eval_before_mate : playedMoveEval?.eval_after_mate);
+      (currentPly === 0 ? moveEvals[0]?.eval_before_mate : playedMoveEval?.eval_after_mate) ??
+      (liveEval?.fen === displayFen ? liveEval.eval_mate : undefined);
 
   const moveRows = useMemo(() => {
     if (!selectedGame) return [];
@@ -608,9 +713,13 @@ export function AnalyzeGamePage() {
               <EvalBar
                 evalCp={currentEvalCp}
                 evalMate={currentEvalMate}
+                isCheckmate={boardTerminal.isCheckmate}
+                isStalemate={boardTerminal.isStalemate}
+                checkmateWinner={boardTerminal.checkmateWinner}
+                loading={sandboxLoading || liveEvalLoading}
                 orientation={orientation}
               />
-              <div className="flex-1">
+              <div className="min-w-0 flex-1 max-w-[540px]">
                 <ChessBoardPanel
                   fen={displayFen}
                   orientation={orientation}
@@ -687,11 +796,17 @@ export function AnalyzeGamePage() {
               <span className="inline-flex items-center gap-1">
                 <span className="h-2 w-2 rounded-sm bg-amber-500" /> Threat
               </span>
-              {sandboxFen && (
-                <span className="ml-auto font-mono text-blue-600 dark:text-blue-400">
-                  Variation {sandboxLoading ? "(evaluating...)" : "active"}
-                </span>
-              )}
+              <span className="ml-auto font-mono text-slate-700 tabular-nums dark:text-slate-300">
+                {sandboxFen
+                  ? `Variation ${sandboxLoading ? "(evaluating...)" : formatEvalScore(currentEvalCp, currentEvalMate)}`
+                  : `Eval ${
+                      boardTerminal.isCheckmate
+                        ? "#"
+                        : liveEvalLoading
+                          ? "..."
+                          : formatEvalScore(currentEvalCp, currentEvalMate)
+                    }`}
+              </span>
             </div>
           </Card>
         </div>
