@@ -33,8 +33,8 @@ export function AuthPage() {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4 py-12 dark:bg-slate-900">
       <div className="w-full max-w-sm space-y-5">
-        <div className="flex items-center gap-2.5">
-          <Chess2000Logo className="h-6 w-6 text-blue-600 dark:text-blue-500" />
+        <div className="flex items-center gap-3">
+          <Chess2000Logo className="h-9 w-9 shrink-0" />
           <div>
             <h1 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-50">
               Shunya Avatarni

@@ -31,19 +31,11 @@ const NAV_ITEMS = [
 
 export function Chess2000Logo({ className }: { className?: string }) {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      className={cn("h-5 w-5", className)}
-      aria-hidden="true"
-    >
-      <path
-        d="M6 4h3v2.5h2V4h2v2.5h2V4h3v4.5l-2 2v6.5l2 2v1H6v-1l2-2V10.5l-2-2V4z"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinejoin="miter"
-      />
-    </svg>
+    <img
+      src="/logo.jpg"
+      alt="Shunya Avatarni logo"
+      className={cn("h-6 w-6 rounded-sm object-cover", className)}
+    />
   );
 }
 
@@ -56,8 +48,8 @@ export function AppLayout() {
       <div>
         {/* Brand */}
         <div className="mb-5 flex items-center justify-between border-b border-slate-200 px-2 pb-3 dark:border-slate-800">
-          <div className="flex items-center gap-2">
-            <Chess2000Logo className="shrink-0 text-blue-600 dark:text-blue-500" />
+          <div className="flex items-center gap-2.5">
+            <Chess2000Logo className="h-6 w-6 shrink-0" />
             <span className="truncate text-[13px] font-bold tracking-tight text-slate-900 dark:text-slate-50">
               Shunya Avatarni
             </span>
@@ -168,7 +160,7 @@ export function AppLayout() {
             >
               <Menu className="h-4 w-4" />
             </button>
-            <Chess2000Logo className="h-4 w-4 text-blue-600" />
+            <Chess2000Logo className="h-6 w-6 shrink-0" />
             <span className="text-sm font-bold tracking-tight">Shunya Avatarni</span>
           </div>
           <button
