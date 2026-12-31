@@ -64,8 +64,7 @@ export function AnalyzeGamePage() {
   const [currentPly, setCurrentPly] = useState<number>(0);
   const [orientation, setOrientation] = useState<"white" | "black">("white");
   const [isPlaying, setIsPlaying] = useState(false);
-  const [selectedCandidateRank, setSelectedCandidateRank] = useState<number | null>(null);
-  const [previewLineStep, setPreviewLineStep] = useState<number>(0);
+  const [previewBestMove, setPreviewBestMove] = useState(false);
 
   const [sandboxFen, setSandboxFen] = useState<string | null>(null);
   const [sandboxLastMove, setSandboxLastMove] = useState<[Key, Key] | undefined>(undefined);
@@ -97,8 +96,7 @@ export function AnalyzeGamePage() {
       setAnalysisError(null);
       setSandboxFen(null);
       setSandboxCandidates(null);
-      setSelectedCandidateRank(null);
-      setPreviewLineStep(0);
+      setPreviewBestMove(false);
       try {
         const g = await api.getGame(routeGameId!);
         if (!active) return;
@@ -190,8 +188,7 @@ export function AnalyzeGamePage() {
     setSandboxFen(null);
     setSandboxLastMove(undefined);
     setSandboxCandidates(null);
-    setSelectedCandidateRank(null);
-    setPreviewLineStep(0);
+    setPreviewBestMove(false);
     setCurrentPly(ply);
   };
 
@@ -272,18 +269,18 @@ export function AnalyzeGamePage() {
     return moveEvals.find((m) => m.ply === currentPly) || null;
   }, [currentPly, moveEvals]);
 
-  const positionCandidates: CandidateMove[] = useMemo(() => {
-    if (sandboxCandidates) return sandboxCandidates;
+  const bestCandidate: CandidateMove | null = useMemo(() => {
+    if (sandboxCandidates) return sandboxCandidates[0] || null;
     if (moveEvals.length > 0) {
       if (currentPly > 0) {
-        return playedMoveEval?.candidate_moves || [];
+        return playedMoveEval?.candidate_moves?.[0] || null;
       }
-      return moveEvals[0]?.candidate_moves || [];
+      return moveEvals[0]?.candidate_moves?.[0] || null;
     }
     if (liveEval && liveEval.fen === displayFenFallback()) {
-      return liveEval.candidates;
+      return liveEval.candidates[0] || null;
     }
-    return [];
+    return null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sandboxCandidates, moveEvals, currentPly, playedMoveEval, liveEval, selectedGame]);
 
@@ -293,11 +290,6 @@ export function AnalyzeGamePage() {
       ? selectedGame.moves[0]?.fen_before || STARTING_FEN
       : selectedGame.moves[currentPly - 1]?.fen_after || STARTING_FEN;
   }
-
-  const activeCandidate: CandidateMove | null = useMemo(() => {
-    if (selectedCandidateRank === null) return null;
-    return positionCandidates.find((c) => c.rank === selectedCandidateRank) || null;
-  }, [positionCandidates, selectedCandidateRank]);
 
   const { displayFen, displayLastMove } = useMemo(() => {
     if (sandboxFen) {
@@ -314,57 +306,50 @@ export function AnalyzeGamePage() {
     const baseMove =
       currentPly > 0 ? uciToSquares(selectedGame.moves[currentPly - 1]?.uci) || undefined : undefined;
 
-    if (activeCandidate && previewLineStep > 0) {
+    if (previewBestMove && playedMoveEval?.best_move_uci) {
       const startPreviewFen =
         currentPly > 0
           ? selectedGame.moves[currentPly - 1]?.fen_before || STARTING_FEN
           : baseFen;
       try {
         const chess = new Chess(startPreviewFen);
-        let lastSq: [Key, Key] | undefined = undefined;
-        const steps = Math.min(previewLineStep, activeCandidate.pv_uci.length);
-        for (let i = 0; i < steps; i++) {
-          const uci = activeCandidate.pv_uci[i];
-          const m = chess.move({
-            from: uci.slice(0, 2),
-            to: uci.slice(2, 4),
-            promotion: uci.length > 4 ? uci[4] : undefined,
-          });
-          if (m) lastSq = [m.from as Key, m.to as Key];
+        const uci = playedMoveEval.best_move_uci;
+        const m = chess.move({
+          from: uci.slice(0, 2),
+          to: uci.slice(2, 4),
+          promotion: uci.length > 4 ? uci[4] : undefined,
+        });
+        if (m) {
+          return { displayFen: chess.fen(), displayLastMove: [m.from as Key, m.to as Key] as [Key, Key] };
         }
-        return { displayFen: chess.fen(), displayLastMove: lastSq };
       } catch {
         return { displayFen: baseFen, displayLastMove: baseMove };
       }
     }
 
     return { displayFen: baseFen, displayLastMove: baseMove };
-  }, [sandboxFen, sandboxLastMove, selectedGame, currentPly, activeCandidate, previewLineStep]);
+  }, [sandboxFen, sandboxLastMove, selectedGame, currentPly, previewBestMove, playedMoveEval]);
 
   const arrows: BoardArrow[] = useMemo(() => {
-    if (previewLineStep > 0) return [];
+    if (previewBestMove) return [];
     const list: BoardArrow[] = [];
-    const best = positionCandidates[0];
-    if (best) {
-      const sq = uciToSquares(best.move_uci);
+    const bestUci = bestCandidate?.move_uci || playedMoveEval?.best_move_uci;
+    if (bestUci) {
+      const sq = uciToSquares(bestUci);
       if (sq) list.push({ from: sq[0], to: sq[1], brush: "green" });
-    }
-    if (activeCandidate && activeCandidate.rank !== 1) {
-      const sq = uciToSquares(activeCandidate.move_uci);
-      if (sq) list.push({ from: sq[0], to: sq[1], brush: "blue" });
     }
     if (
       playedMoveEval &&
       ["Mistake", "Blunder"].includes(playedMoveEval.classification) &&
-      best &&
-      best.pv_uci.length >= 2 &&
+      bestCandidate &&
+      bestCandidate.pv_uci.length >= 2 &&
       !sandboxFen
     ) {
-      const threatSq = uciToSquares(best.pv_uci[1]);
+      const threatSq = uciToSquares(bestCandidate.pv_uci[1]);
       if (threatSq) list.push({ from: threatSq[0], to: threatSq[1], brush: "yellow" });
     }
     return list;
-  }, [positionCandidates, activeCandidate, playedMoveEval, previewLineStep, sandboxFen]);
+  }, [bestCandidate, playedMoveEval, previewBestMove, sandboxFen]);
 
   const handleBoardMove = async (
     from: string,
@@ -374,8 +359,7 @@ export function AnalyzeGamePage() {
     nextFen: string
   ) => {
     setIsPlaying(false);
-    setSelectedCandidateRank(null);
-    setPreviewLineStep(0);
+    setPreviewBestMove(false);
     setSandboxFen(nextFen);
     setSandboxLastMove([from as Key, to as Key]);
     setSandboxLoading(true);
@@ -384,7 +368,7 @@ export function AnalyzeGamePage() {
         fen: nextFen,
         depth: preset === "deep" ? 18 : preset === "quick" ? 12 : 14,
         time_limit_ms: 1000,
-        multipv: 3,
+        multipv: 1,
       });
       setSandboxCandidates(res.candidates);
     } catch {
@@ -442,7 +426,7 @@ export function AnalyzeGamePage() {
           fen: displayFen,
           depth: 10,
           time_limit_ms: 450,
-          multipv: 3,
+          multipv: 1,
         });
         if (cancelled) return;
         const entry = {
@@ -474,16 +458,16 @@ export function AnalyzeGamePage() {
     boardTerminal.isStalemate,
   ]);
 
-  const currentEvalCp = activeCandidate
-    ? activeCandidate.eval_cp
-    : sandboxCandidates?.[0]?.eval_cp ??
-      (currentPly === 0 ? moveEvals[0]?.eval_before_cp : playedMoveEval?.eval_after_cp) ??
-      (liveEval?.fen === displayFen ? liveEval.eval_cp : undefined);
-  const currentEvalMate = activeCandidate
-    ? activeCandidate.eval_mate
-    : sandboxCandidates?.[0]?.eval_mate ??
-      (currentPly === 0 ? moveEvals[0]?.eval_before_mate : playedMoveEval?.eval_after_mate) ??
-      (liveEval?.fen === displayFen ? liveEval.eval_mate : undefined);
+  const currentEvalCp =
+    sandboxCandidates?.[0]?.eval_cp ??
+    (previewBestMove ? bestCandidate?.eval_cp : undefined) ??
+    (currentPly === 0 ? moveEvals[0]?.eval_before_cp : playedMoveEval?.eval_after_cp) ??
+    (liveEval?.fen === displayFen ? liveEval.eval_cp : undefined);
+  const currentEvalMate =
+    sandboxCandidates?.[0]?.eval_mate ??
+    (previewBestMove ? bestCandidate?.eval_mate : undefined) ??
+    (currentPly === 0 ? moveEvals[0]?.eval_before_mate : playedMoveEval?.eval_after_mate) ??
+    (liveEval?.fen === displayFen ? liveEval.eval_mate : undefined);
 
   const moveRows = useMemo(() => {
     if (!selectedGame) return [];
@@ -524,7 +508,7 @@ export function AnalyzeGamePage() {
         <div className="border-b border-slate-200 pb-3 dark:border-slate-800">
           <h1 className="text-lg font-semibold tracking-tight">Analyze Game</h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Upload a PGN file, paste notation, or open an imported game for Stockfish MultiPV=3 analysis.
+            Upload a PGN file, paste notation, or open an imported game for Stockfish analysis.
           </p>
         </div>
 
@@ -633,8 +617,7 @@ export function AnalyzeGamePage() {
             <span>{jobStatus?.engine_name || engineInfo?.engine_name || "Stockfish 19"}</span>
             {jobStatus && (
               <span>
-                d{jobStatus.current_depth || jobStatus.depth}/{jobStatus.depth} · MultiPV{" "}
-                {jobStatus.multipv}
+                d{jobStatus.current_depth || jobStatus.depth}/{jobStatus.depth}
               </span>
             )}
             {analysis && <span>{analysis.duration_seconds}s</span>}
@@ -704,12 +687,12 @@ export function AnalyzeGamePage() {
         </div>
       )}
 
-      {/* Three-Column Workbench */}
-      <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12">
+      {/* Two-Column Workbench */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
         {/* LEFT: EvalBar + Chessboard + Navigation */}
-        <div className="xl:col-span-5">
-          <Card className="p-3">
-            <div className="flex items-stretch gap-2">
+        <div className="lg:col-span-7">
+          <Card className="p-3.5">
+            <div className="mx-auto flex max-w-[580px] items-stretch gap-2.5">
               <EvalBar
                 evalCp={currentEvalCp}
                 evalMate={currentEvalMate}
@@ -731,40 +714,40 @@ export function AnalyzeGamePage() {
               </div>
             </div>
 
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="mx-auto mt-3 flex max-w-[580px] flex-wrap items-center justify-between gap-2">
               <div className="inline-flex items-center divide-x divide-slate-200 rounded border border-slate-200 dark:divide-slate-700 dark:border-slate-700">
                 <button
                   onClick={() => goToPly(0)}
                   title="Start"
-                  className="px-2 py-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                  className="px-2.5 py-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
                   <ChevronFirst className="h-3.5 w-3.5" />
                 </button>
                 <button
                   onClick={() => goToPly(Math.max(0, currentPly - 1))}
                   title="Previous move"
-                  className="px-2 py-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                  className="px-2.5 py-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
                 </button>
                 <button
                   onClick={() => setIsPlaying((p) => !p)}
                   title="Auto-play"
-                  className="px-2 py-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                  className="px-2.5 py-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
                   {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
                 </button>
                 <button
                   onClick={() => goToPly(Math.min(selectedGame.moves.length, currentPly + 1))}
                   title="Next move"
-                  className="px-2 py-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                  className="px-2.5 py-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
                   <ChevronRight className="h-3.5 w-3.5" />
                 </button>
                 <button
                   onClick={() => goToPly(selectedGame.moves.length)}
                   title="End"
-                  className="px-2 py-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                  className="px-2.5 py-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
                   <ChevronLast className="h-3.5 w-3.5" />
                 </button>
@@ -786,12 +769,9 @@ export function AnalyzeGamePage() {
               </div>
             </div>
 
-            <div className="mt-2 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-2 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+            <div className="mx-auto mt-2.5 flex max-w-[580px] flex-wrap items-center gap-3 border-t border-slate-100 pt-2 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
               <span className="inline-flex items-center gap-1">
-                <span className="h-2 w-2 rounded-sm bg-emerald-600" /> Best
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="h-2 w-2 rounded-sm bg-blue-600" /> Alternative
+                <span className="h-2 w-2 rounded-sm bg-emerald-600" /> Best Move
               </span>
               <span className="inline-flex items-center gap-1">
                 <span className="h-2 w-2 rounded-sm bg-amber-500" /> Threat
@@ -811,10 +791,42 @@ export function AnalyzeGamePage() {
           </Card>
         </div>
 
-        {/* CENTER: Move Explanation + Notation + Summary */}
-        <div className="flex flex-col gap-3.5 xl:col-span-4">
+        {/* RIGHT: Move Explanation + Notation & Summary */}
+        <div className="flex flex-col gap-3.5 lg:col-span-5">
           <Card className="p-3.5">
-            {playedMoveEval ? (
+            {sandboxFen ? (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+                    Variation Analysis
+                  </span>
+                  <span className="font-mono text-xs font-semibold tabular-nums">
+                    {sandboxLoading
+                      ? "Evaluating..."
+                      : formatEvalScore(currentEvalCp, currentEvalMate)}
+                  </span>
+                </div>
+                {bestCandidate ? (
+                  <>
+                    <div className="text-xs text-slate-800 dark:text-slate-100">
+                      Best reply:{" "}
+                      <strong className="font-mono text-emerald-700 dark:text-emerald-400">
+                        {bestCandidate.move_san}
+                      </strong>
+                    </div>
+                    <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                      {bestCandidate.explanation}
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {sandboxLoading
+                      ? "Stockfish is evaluating this board variation..."
+                      : "Click Reset Line to return to the game."}
+                  </p>
+                )}
+              </div>
+            ) : playedMoveEval ? (
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -882,14 +894,17 @@ export function AnalyzeGamePage() {
                     <div className="flex items-center justify-between border-t border-slate-100 pt-2 text-[11px] dark:border-slate-800">
                       <button
                         type="button"
-                        onClick={() => {
-                          setSelectedCandidateRank(1);
-                          setPreviewLineStep(1);
-                        }}
+                        onClick={() => setPreviewBestMove((prev) => !prev)}
                         className="text-left font-medium text-emerald-700 hover:underline dark:text-emerald-400"
                       >
-                        Preview stronger move:{" "}
-                        <strong className="font-mono">{playedMoveEval.best_move_san}</strong>
+                        {previewBestMove ? (
+                          <>Back to played move ({playedMoveEval.san})</>
+                        ) : (
+                          <>
+                            Preview best move:{" "}
+                            <strong className="font-mono">{playedMoveEval.best_move_san}</strong>
+                          </>
+                        )}
                       </button>
                       <span className="capitalize text-slate-400">{playedMoveEval.game_phase}</span>
                     </div>
@@ -899,7 +914,7 @@ export function AnalyzeGamePage() {
               <div className="text-xs text-slate-500 dark:text-slate-400">
                 {analysis
                   ? "Select any move in the notation sheet to see why it is good or bad."
-                  : "Run Stockfish to evaluate every move with MultiPV = 3 and detailed move explanations."}
+                  : "Run Stockfish to evaluate every move and see detailed move explanations."}
               </div>
             )}
           </Card>
@@ -1103,119 +1118,6 @@ export function AnalyzeGamePage() {
                 ) : (
                   <div className="text-slate-500">Run Stockfish analysis to generate the game report.</div>
                 )}
-              </div>
-            )}
-          </Card>
-        </div>
-
-        {/* RIGHT: Top 3 Engine Moves */}
-        <div className="xl:col-span-3">
-          <Card className="overflow-hidden">
-            <div className="flex items-center justify-between border-b border-slate-200 px-3.5 py-2.5 dark:border-slate-800">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                Top 3 Engine Moves
-              </h2>
-              <span className="font-mono text-[11px] text-slate-400">MultiPV = 3</span>
-            </div>
-
-            {positionCandidates.length === 0 ? (
-              <div className="p-6 text-center text-xs text-slate-500">
-                {analysis
-                  ? "No candidate lines for this terminal position."
-                  : "Run Stockfish or move a piece on the board to view the top 3 engine moves."}
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-200 dark:divide-slate-800">
-                {positionCandidates.map((cand) => {
-                  const isSelected = selectedCandidateRank === cand.rank;
-                  const rankLabel =
-                    cand.rank === 1 ? "BEST MOVE" : cand.rank === 2 ? "SECOND BEST" : "THIRD BEST";
-                  const leftBorder =
-                    cand.rank === 1
-                      ? "border-l-emerald-600"
-                      : cand.rank === 2
-                        ? "border-l-blue-600"
-                        : "border-l-slate-400";
-
-                  return (
-                    <div
-                      key={cand.rank}
-                      onClick={() => {
-                        if (isSelected) {
-                          setSelectedCandidateRank(null);
-                          setPreviewLineStep(0);
-                        } else {
-                          setSelectedCandidateRank(cand.rank);
-                          setPreviewLineStep(1);
-                        }
-                      }}
-                      className={`cursor-pointer border-l-2 p-3 transition-colors ${leftBorder} ${
-                        isSelected
-                          ? "bg-blue-50/60 dark:bg-blue-950/30"
-                          : "hover:bg-slate-50 dark:hover:bg-slate-800/40"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-bold tracking-wider text-slate-500 dark:text-slate-400">
-                          {rankLabel}
-                        </span>
-                        <span className="font-mono text-xs font-semibold tabular-nums">
-                          {formatEvalScore(cand.eval_cp, cand.eval_mate)}
-                        </span>
-                      </div>
-
-                      <div className="mt-1 flex items-baseline justify-between">
-                        <span className="font-mono text-sm font-bold">{cand.move_san}</span>
-                        <span className="font-mono text-[10px] text-slate-400">
-                          d{cand.depth_reached}
-                        </span>
-                      </div>
-
-                      <div className="mt-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                        {cand.expected_advantage}
-                      </div>
-
-                      <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                        {cand.explanation}
-                      </p>
-
-                      {cand.pv_san.length > 0 && (
-                        <div className="mt-2 rounded-sm bg-slate-100 px-2 py-1 font-mono text-[11px] text-slate-700 dark:bg-slate-950 dark:text-slate-300">
-                          {cand.pv_san.join(" ")}
-                        </div>
-                      )}
-
-                      {isSelected && cand.pv_uci.length > 1 && (
-                        <div
-                          className="mt-2 flex items-center justify-between border-t border-slate-200 pt-2 dark:border-slate-700"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <span className="font-mono text-[11px] text-slate-500">
-                            PV step {previewLineStep}/{cand.pv_uci.length}
-                          </span>
-                          <div className="flex gap-1">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setPreviewLineStep((s) => Math.max(0, s - 1))}
-                            >
-                              <ChevronLeft className="h-3 w-3" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() =>
-                                setPreviewLineStep((s) => Math.min(cand.pv_uci.length, s + 1))
-                              }
-                            >
-                              <ChevronRight className="h-3 w-3" />
-                            </Button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
               </div>
             )}
           </Card>
