@@ -700,7 +700,7 @@ export function AnalyzeGamePage() {
         <div className="flex flex-col gap-3.5 xl:col-span-4">
           <Card className="p-3.5">
             {playedMoveEval ? (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="font-mono text-sm font-bold">
@@ -712,27 +712,70 @@ export function AnalyzeGamePage() {
                     </Badge>
                   </div>
                   <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                    {formatEvalScore(playedMoveEval.eval_before_cp, playedMoveEval.eval_before_mate)} →{" "}
                     {formatEvalScore(playedMoveEval.eval_after_cp, playedMoveEval.eval_after_mate)} · -
                     {playedMoveEval.centipawn_loss} cp
                   </span>
                 </div>
 
-                <p className="text-xs leading-relaxed text-slate-700 dark:text-slate-200">
-                  {playedMoveEval.explanation}
-                </p>
+                {/* Why Good / Why Bad Header */}
+                <div
+                  className={`border-l-2 pl-2.5 ${
+                    ["Inaccuracy", "Mistake", "Blunder"].includes(playedMoveEval.classification)
+                      ? "border-red-500"
+                      : ["Best Move", "Excellent", "Good"].includes(playedMoveEval.classification)
+                        ? "border-emerald-600"
+                        : "border-slate-400"
+                  }`}
+                >
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    {["Inaccuracy", "Mistake", "Blunder"].includes(playedMoveEval.classification)
+                      ? "Why this move is bad"
+                      : ["Best Move", "Excellent", "Good"].includes(playedMoveEval.classification)
+                        ? "Why this move is good"
+                        : "Move explanation"}
+                  </div>
+                  <p className="mt-0.5 text-xs leading-relaxed text-slate-800 dark:text-slate-100">
+                    {playedMoveEval.explanation}
+                  </p>
+                </div>
 
                 {playedMoveEval.tactical_consequences && (
-                  <p className="border-l-2 border-slate-300 pl-2.5 text-[11px] text-slate-600 dark:border-slate-700 dark:text-slate-300">
+                  <div className="rounded-sm bg-slate-50 px-2.5 py-2 text-[11px] leading-relaxed text-slate-600 dark:bg-slate-950/60 dark:text-slate-300">
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">
+                      Position impact:{" "}
+                    </span>
                     {playedMoveEval.tactical_consequences}
-                  </p>
+                  </div>
+                )}
+
+                {playedMoveEval.motifs_json && playedMoveEval.motifs_json.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {playedMoveEval.motifs_json.map((motif) => (
+                      <span
+                        key={motif}
+                        className="rounded-sm border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] capitalize text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400"
+                      >
+                        {motif.replace(/_/g, " ")}
+                      </span>
+                    ))}
+                  </div>
                 )}
 
                 {playedMoveEval.best_move_san &&
                   playedMoveEval.best_move_uci !== playedMoveEval.uci && (
                     <div className="flex items-center justify-between border-t border-slate-100 pt-2 text-[11px] dark:border-slate-800">
-                      <span className="text-emerald-700 dark:text-emerald-400">
-                        Best: <strong className="font-mono">{playedMoveEval.best_move_san}</strong>
-                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedCandidateRank(1);
+                          setPreviewLineStep(1);
+                        }}
+                        className="text-left font-medium text-emerald-700 hover:underline dark:text-emerald-400"
+                      >
+                        Preview stronger move:{" "}
+                        <strong className="font-mono">{playedMoveEval.best_move_san}</strong>
+                      </button>
                       <span className="capitalize text-slate-400">{playedMoveEval.game_phase}</span>
                     </div>
                   )}
@@ -740,8 +783,8 @@ export function AnalyzeGamePage() {
             ) : (
               <div className="text-xs text-slate-500 dark:text-slate-400">
                 {analysis
-                  ? "Select any move in the notation sheet to inspect Stockfish evaluation and explanations."
-                  : "Run Stockfish to evaluate every move with MultiPV = 3."}
+                  ? "Select any move in the notation sheet to see why it is good or bad."
+                  : "Run Stockfish to evaluate every move with MultiPV = 3 and detailed move explanations."}
               </div>
             )}
           </Card>

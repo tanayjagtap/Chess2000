@@ -18,7 +18,7 @@ function AppRoutes() {
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500 dark:bg-slate-900 dark:text-slate-400">
-        Loading Chess2000...
+        Loading Shunya Avatarni...
       </div>
     );
   }
@@ -30,16 +30,17 @@ function AppRoutes() {
   return (
     <Routes>
       <Route element={<AppLayout />}>
-        <Route path="/" element={<DashboardPage />} />
+        <Route path="/" element={<Navigate to="/analyze" replace />} />
         <Route path="/analyze" element={<AnalyzeGamePage />} />
         <Route path="/analyze/:gameId" element={<AnalyzeGamePage />} />
+        <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/games" element={<GamesPage />} />
         <Route path="/performance" element={<PerformancePage />} />
         <Route path="/training" element={<TrainingPage />} />
         <Route path="/openings" element={<OpeningAnalysisPage />} />
         <Route path="/accounts" element={<AccountsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<Navigate to="/analyze" replace />} />
       </Route>
     </Routes>
   );

@@ -83,7 +83,7 @@ export function DashboardPage() {
           <div className="max-w-lg space-y-3">
             <h2 className="text-sm font-semibold">No games imported yet</h2>
             <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              All metrics on Chess2000 are computed strictly from imported games and Stockfish
+              All metrics on Shunya Avatarni are computed strictly from imported games and Stockfish
               evaluations. Connect a Chess.com or Lichess profile or upload a PGN file to populate
               your workspace.
             </p>

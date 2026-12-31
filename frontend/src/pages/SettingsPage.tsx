@@ -159,7 +159,7 @@ export function SettingsPage() {
           Delete Account
         </h2>
         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Permanently remove your Chess2000 account, imported games, connected tokens, and analysis history.
+          Permanently remove your Shunya Avatarni account, imported games, connected tokens, and analysis history.
         </p>
         <div className="mt-3">
           {!confirmDelete ? (

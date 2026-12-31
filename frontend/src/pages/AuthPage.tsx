@@ -37,7 +37,7 @@ export function AuthPage() {
           <Chess2000Logo className="h-6 w-6 text-blue-600 dark:text-blue-500" />
           <div>
             <h1 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-50">
-              CHESS2000
+              Shunya Avatarni
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Stockfish 19 game analysis &amp; performance workbench

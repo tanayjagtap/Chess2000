@@ -190,6 +190,31 @@ def explain_candidate_move(
     return expected_advantage, " ".join(reasons)
 
 
+def _describe_motifs_human(motifs: List[str]) -> List[str]:
+    descriptions: List[str] = []
+    if "king_safety" in motifs:
+        descriptions.append("castles the king to safety and connects the rooks")
+    if "development" in motifs:
+        descriptions.append("develops a minor piece into active play")
+    if "center_control" in motifs:
+        descriptions.append("strengthens control of central squares")
+    if "fork" in motifs:
+        descriptions.append("creates a double attack (fork)")
+    if "pin" in motifs:
+        descriptions.append("creates a tactical pin")
+    if "winning_capture" in motifs:
+        descriptions.append("wins material with a favorable capture")
+    elif "capture" in motifs:
+        descriptions.append("captures or trades on a contested square")
+    if "check" in motifs:
+        descriptions.append("gains tempo with check")
+    if "promotion" in motifs:
+        descriptions.append("promotes a pawn for decisive material")
+    if "king_attack" in motifs:
+        descriptions.append("pressures squares around the opponent's king")
+    return descriptions
+
+
 def explain_played_move(
     fen_before: str,
     played_uci: str,
@@ -203,9 +228,13 @@ def explain_played_move(
     best_move_uci: Optional[str],
     best_move_san: Optional[str],
     best_pv_san: List[str],
+    opponent_reply_uci: Optional[str] = None,
+    opponent_reply_san: Optional[str] = None,
+    opponent_pv_san: Optional[List[str]] = None,
 ) -> Tuple[str, str, List[str]]:
     """
     Produces (explanation, tactical_consequences, motifs) grounded strictly in board state & Stockfish analysis.
+    Explicitly explains WHY the move is good or bad.
     """
     board_before = chess.Board(fen_before)
     color_enum = board_before.turn
@@ -217,6 +246,7 @@ def explain_played_move(
     board_after.push(move)
 
     motifs = _detect_motifs(board_before, move)
+    hanging_before = _hanging_pieces(board_before, color_enum)
     hanging_own = _hanging_pieces(board_after, color_enum)
     hanging_opp = _hanging_pieces(board_after, not color_enum)
 
@@ -224,83 +254,131 @@ def explain_played_move(
     before_player_mate = eval_before_mate * sign if eval_before_mate is not None else None
     after_player_mate = eval_after_mate * sign if eval_after_mate is not None else None
 
+    moved_piece = board_after.piece_at(move.to_square)
+    moved_piece_name = chess.piece_name(moved_piece.piece_type) if moved_piece else "piece"
+
+    # Inspect opponent's top Stockfish refutation if provided
+    reply_motifs: List[str] = []
+    reply_captures_piece: Optional[str] = None
+    if opponent_reply_uci:
+        try:
+            reply_move = chess.Move.from_uci(opponent_reply_uci)
+            if reply_move in board_after.legal_moves:
+                reply_motifs = _detect_motifs(board_after, reply_move)
+                cap_target = board_after.piece_at(reply_move.to_square)
+                if cap_target and cap_target.color == color_enum:
+                    reply_captures_piece = f"{chess.piece_name(cap_target.piece_type)} on {chess.square_name(reply_move.to_square)}"
+        except Exception:
+            pass
+
     parts: List[str] = []
     consequences: List[str] = []
 
     if classification == "Forced Move":
-        parts.append(f"{played_san} is the only legal move in this position.")
+        parts.append(f"{played_san} is the only legal move available in this position.")
     elif classification == "Book Move":
-        parts.append(f"{played_san} follows recognized opening theory.")
+        parts.append(
+            f"{played_san} follows established opening theory and keeps the position balanced ({format_eval_label(eval_after_cp, eval_after_mate)})."
+        )
     elif classification in {"Best Move", "Excellent", "Good"}:
         if "checkmate" in motifs:
-            parts.append(f"{played_san} delivers checkmate.")
+            parts.append(f"{played_san} is good because it delivers immediate checkmate.")
         else:
-            detail_bits: List[str] = []
-            if "king_safety" in motifs:
-                detail_bits.append("secures king safety by castling")
-            if "development" in motifs:
-                detail_bits.append("develops an inactive piece")
-            if "center_control" in motifs:
-                detail_bits.append("strengthens central control")
-            if "fork" in motifs:
-                detail_bits.append("creates a double attack")
-            if "pin" in motifs:
-                detail_bits.append("creates a tactical pin")
-            if "winning_capture" in motifs:
-                detail_bits.append("wins material")
-            elif "capture" in motifs:
-                detail_bits.append("resolves tension favorably")
-            if "check" in motifs:
-                detail_bits.append("keeps the initiative with check")
+            detail_bits = _describe_motifs_human(motifs)
+            # Check if the played move saved a previously hanging piece
+            rescued = [h for h in hanging_before if h not in hanging_own]
+            if rescued:
+                detail_bits.append(f"resolves the threat against your {rescued[0]}")
 
             if detail_bits:
-                parts.append(f"{played_san} is a strong choice that {', '.join(detail_bits)}.")
+                parts.append(f"{played_san} is a strong move because it {', '.join(detail_bits[:3])}.")
             else:
-                parts.append(f"{played_san} maintains piece coordination and keeps the evaluation steady.")
-            if cp_loss > 0:
-                parts.append(f"(Only {cp_loss} cp difference from the top engine line.)")
+                parts.append(
+                    f"{played_san} is solid because it improves piece coordination and keeps your position sound."
+                )
+
+            if cp_loss == 0:
+                parts.append("It matches Stockfish's #1 choice.")
+            elif cp_loss <= 15:
+                parts.append(f"It stays within {cp_loss} centipawns of the top engine move.")
+            else:
+                parts.append(f"({cp_loss} centipawns below the top engine line.)")
     else:
-        # Inaccuracy / Mistake / Blunder
+        # Inaccuracy / Mistake / Blunder: clearly explain WHY it is bad
         severity_word = classification.lower()
-        parts.append(f"{played_san} is a {severity_word} (losing {cp_loss} centipawns of evaluation).")
+        why_bad: List[str] = []
 
         if after_player_mate is not None and after_player_mate < 0:
-            consequences.append(
-                f"Allows {opp_name} to force checkmate in {abs(after_player_mate)} moves."
-            )
-        elif before_player_mate is not None and before_player_mate > 0 and (after_player_mate is None or after_player_mate < 0):
-            consequences.append(
-                f"Misses a forced checkmate in {before_player_mate} for {color_name}."
-            )
+            why_bad.append(f"it allows {opp_name} to force checkmate in {abs(after_player_mate)} moves")
+        elif (
+            before_player_mate is not None
+            and before_player_mate > 0
+            and (after_player_mate is None or after_player_mate < 0)
+        ):
+            why_bad.append(f"it misses a forced checkmate in {before_player_mate} for {color_name}")
 
         if hanging_own:
-            consequences.append(
-                f"Leaves {', '.join(hanging_own[:2])} undefended or vulnerable to capture."
-            )
+            why_bad.append(f"it leaves your {', '.join(hanging_own[:2])} undefended or under-protected")
+
+        if moved_piece and moved_piece.piece_type != chess.KING:
+            attackers = board_after.attackers(not color_enum, move.to_square)
+            defenders = board_after.attackers(color_enum, move.to_square)
+            if attackers and not defenders:
+                why_bad.append(
+                    f"it places the {moved_piece_name} on {chess.square_name(move.to_square)} where it can be captured for free"
+                )
+
+        if opponent_reply_san:
+            if reply_captures_piece:
+                why_bad.append(f"it allows {opponent_reply_san}, winning your {reply_captures_piece}")
+            elif "fork" in reply_motifs:
+                why_bad.append(f"it walks into {opponent_reply_san}, creating a double attack")
+            elif "pin" in reply_motifs:
+                why_bad.append(f"it permits {opponent_reply_san}, pinning your piece")
+            elif "check" in reply_motifs:
+                why_bad.append(f"it allows {opponent_reply_san} with a forcing check")
 
         if board_before.is_castling(move) is False and not board_after.has_castling_rights(color_enum):
             king_sq = board_after.king(color_enum)
             if king_sq is not None and chess.square_file(king_sq) in (3, 4):
-                consequences.append("Leaves the king uncastled in the center.")
+                why_bad.append("it loses castling rights while the king remains exposed in the center")
+
+        if why_bad:
+            parts.append(
+                f"{played_san} is a {severity_word} (-{cp_loss} cp) because {'; '.join(why_bad[:2])}."
+            )
+        else:
+            parts.append(
+                f"{played_san} is a {severity_word} that drops {cp_loss} centipawns of evaluation "
+                f"({format_eval_label(eval_before_cp, eval_before_mate)} → {format_eval_label(eval_after_cp, eval_after_mate)})."
+            )
+
+        if opponent_reply_san and not any(opponent_reply_san in w for w in why_bad):
+            pv_tail = f" ({' '.join((opponent_pv_san or [])[:4])})" if opponent_pv_san else ""
+            consequences.append(f"Refutation: {opp_name} can answer with {opponent_reply_san}{pv_tail}.")
 
         if best_move_san and best_move_uci != played_uci:
-            # Check what the best move accomplished
             best_move_obj = chess.Move.from_uci(best_move_uci) if best_move_uci else None
             if best_move_obj and best_move_obj in board_before.legal_moves:
                 best_motifs = _detect_motifs(board_before, best_move_obj)
+                best_reasons = _describe_motifs_human(best_motifs)
+                pv_str = f" ({' '.join(best_pv_san[:4])})" if best_pv_san else ""
                 if "winning_capture" in best_motifs or "fork" in best_motifs or "checkmate" in best_motifs:
                     consequences.append(
-                        f"Missed tactical opportunity: {best_move_san} created immediate forcing threats."
+                        f"Missed opportunity: {best_move_san}{pv_str} was much stronger because it {', '.join(best_reasons[:2])}."
+                    )
+                elif best_reasons:
+                    consequences.append(
+                        f"Better alternative: {best_move_san}{pv_str} {', '.join(best_reasons[:2])}."
                     )
                 else:
-                    pv_str = f" ({' '.join(best_pv_san[:4])})" if best_pv_san else ""
                     consequences.append(
-                        f"Stockfish preferred {best_move_san}{pv_str} to maintain a stronger position."
+                        f"Stockfish preferred {best_move_san}{pv_str} to keep a stronger position."
                     )
 
     if not consequences:
         if hanging_opp:
-            consequences.append(f"Targets opponent's exposed {', '.join(hanging_opp[:2])}.")
+            consequences.append(f"Creates pressure against opponent's exposed {', '.join(hanging_opp[:2])}.")
         elif board_after.is_check():
             consequences.append(f"Places {opp_name}'s king in check.")
         else:

@@ -19,8 +19,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/utils/cn";
 
 const NAV_ITEMS = [
-  { to: "/", label: "Dashboard", icon: LayoutDashboard },
   { to: "/analyze", label: "Analyze Game", icon: Cpu },
+  { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { to: "/games", label: "My Games", icon: FolderKanban },
   { to: "/performance", label: "Performance", icon: Activity },
   { to: "/training", label: "Training", icon: Dumbbell },
@@ -57,9 +57,9 @@ export function AppLayout() {
         {/* Brand */}
         <div className="mb-5 flex items-center justify-between border-b border-slate-200 px-2 pb-3 dark:border-slate-800">
           <div className="flex items-center gap-2">
-            <Chess2000Logo className="text-blue-600 dark:text-blue-500" />
-            <span className="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-50">
-              CHESS2000
+            <Chess2000Logo className="shrink-0 text-blue-600 dark:text-blue-500" />
+            <span className="truncate text-[13px] font-bold tracking-tight text-slate-900 dark:text-slate-50">
+              Shunya Avatarni
             </span>
           </div>
           <button
@@ -76,7 +76,6 @@ export function AppLayout() {
             <NavLink
               key={to}
               to={to}
-              end={to === "/"}
               onClick={() => setMobileOpen(false)}
               className={({ isActive }) =>
                 cn(
@@ -170,7 +169,7 @@ export function AppLayout() {
               <Menu className="h-4 w-4" />
             </button>
             <Chess2000Logo className="h-4 w-4 text-blue-600" />
-            <span className="text-sm font-bold tracking-tight">CHESS2000</span>
+            <span className="text-sm font-bold tracking-tight">Shunya Avatarni</span>
           </div>
           <button
             onClick={() => setTheme(theme === "light" ? "dark" : "light")}

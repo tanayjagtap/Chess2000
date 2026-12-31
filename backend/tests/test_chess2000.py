@@ -13,6 +13,7 @@ from app.analysis.classifier import (
     compute_move_accuracy,
 )
 from app.analysis.eco_openings import identify_opening
+from app.analysis.explainer import explain_played_move
 from app.analysis.pgn_parser import parse_pgn_games
 from app.engine.stockfish_service import StockfishService
 from app.main import app
@@ -141,6 +142,45 @@ def test_classifier_and_accuracy() -> None:
     assert loss == 200
     acc = compute_move_accuracy("white", 20, None, 20, None)
     assert acc >= 99.0
+
+    # Grounded move explanations (good & bad)
+    good_exp, _, good_motifs = explain_played_move(
+        fen_before=chess.STARTING_FEN,
+        played_uci="e2e4",
+        played_san="e4",
+        classification="Best Move",
+        cp_loss=0,
+        eval_before_cp=25,
+        eval_before_mate=None,
+        eval_after_cp=25,
+        eval_after_mate=None,
+        best_move_uci="e2e4",
+        best_move_san="e4",
+        best_pv_san=["e4", "e5", "Nf3"],
+    )
+    assert "strong move" in good_exp.lower()
+    assert "center_control" in good_motifs
+
+    bad_fen = "rnbqkbnr/pppp1ppp/8/4p3/6P1/8/PPPPPP1P/RNBQKBNR w KQkq - 0 2"
+    bad_exp, bad_conseq, _ = explain_played_move(
+        fen_before=bad_fen,
+        played_uci="f2f3",
+        played_san="f3",
+        classification="Blunder",
+        cp_loss=1000,
+        eval_before_cp=-150,
+        eval_before_mate=None,
+        eval_after_cp=None,
+        eval_after_mate=-1,
+        best_move_uci="d2d3",
+        best_move_san="d3",
+        best_pv_san=["d3", "d5"],
+        opponent_reply_uci="d8h4",
+        opponent_reply_san="Qh4#",
+        opponent_pv_san=["Qh4#"],
+    )
+    assert "blunder" in bad_exp.lower()
+    assert "checkmate" in bad_exp.lower() or "mate" in bad_conseq.lower()
 
 
 def test_ml_benchmark_no_leakage() -> None:

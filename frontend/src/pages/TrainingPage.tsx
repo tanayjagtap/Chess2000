@@ -134,7 +134,7 @@ export function TrainingPage() {
             No personalized puzzles generated yet
           </div>
           <p className="mt-1 max-w-lg">
-            Analyze at least one game with Stockfish so Chess2000 can convert your missed
+            Analyze at least one game with Stockfish so Shunya Avatarni can convert your missed
             opportunities and blunders into targeted exercises.
           </p>
           <Button className="mt-4" onClick={() => navigate("/analyze")}>

@@ -323,6 +323,7 @@ async def run_analysis_job(job_id: uuid.UUID) -> None:
                 thresholds=thresholds,
             )
 
+            opp_top = after_res.candidates[0] if after_res.candidates else None
             explanation, tactical_conseq, motifs = explain_played_move(
                 fen_before=move.fen_before,
                 played_uci=move.uci,
@@ -336,6 +337,9 @@ async def run_analysis_job(job_id: uuid.UUID) -> None:
                 best_move_uci=best_uci,
                 best_move_san=best_san,
                 best_pv_san=best_pv_san,
+                opponent_reply_uci=opp_top.move_uci if opp_top else None,
+                opponent_reply_san=opp_top.move_san if opp_top else None,
+                opponent_pv_san=opp_top.pv_san if opp_top else None,
             )
 
             is_critical = classification in {"Blunder", "Mistake"} or (

@@ -31,7 +31,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    APP_NAME: str = "Chess2000"
+    APP_NAME: str = "Shunya Avatarni"
     APP_VERSION: str = "1.0.0"
     ENVIRONMENT: str = "development"
     API_PREFIX: str = "/api"
@@ -49,7 +49,7 @@ class Settings(BaseSettings):
 
     SECRET_KEY: str = "chess2000-dev-jwt-secret-change-in-production-9f8a7c6b5d"
     ENCRYPTION_KEY: str = ""
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 365
 
     CORS_ORIGINS: List[str] = Field(
         default_factory=lambda: [

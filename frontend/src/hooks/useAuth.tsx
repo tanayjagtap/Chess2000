@@ -1,5 +1,12 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { api, getAuthToken, setAuthToken } from "@/services/api";
+import {
+  ApiError,
+  api,
+  getAuthToken,
+  getStoredUser,
+  setAuthToken,
+  setStoredUser,
+} from "@/services/api";
 import type { User } from "@/types/chess";
 
 interface AuthContextValue {
@@ -16,10 +23,17 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [user, setUser] = useState<User | null>(() => {
+    return getAuthToken() ? getStoredUser() : null;
+  });
+  const [loading, setLoading] = useState<boolean>(() => {
+    const hasToken = Boolean(getAuthToken());
+    const hasCachedUser = Boolean(getStoredUser());
+    return hasToken && !hasCachedUser;
+  });
   const [theme, setThemeState] = useState<"light" | "dark">(() => {
-    const saved = localStorage.getItem("chess2000_theme");
+    const saved =
+      localStorage.getItem("shunya_avatarni_theme") || localStorage.getItem("chess2000_theme");
     return saved === "dark" ? "dark" : "light";
   });
 
@@ -30,7 +44,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } else {
       root.classList.remove("dark");
     }
-    localStorage.setItem("chess2000_theme", theme);
+    localStorage.setItem("shunya_avatarni_theme", theme);
   }, [theme]);
 
   const setTheme = (next: "light" | "dark") => {
@@ -44,18 +58,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const token = getAuthToken();
     if (!token) {
       setUser(null);
+      setStoredUser(null);
       setLoading(false);
       return;
     }
     try {
       const me = await api.getMe();
       setUser(me);
+      setStoredUser(me);
       if (me.preferred_theme === "dark" || me.preferred_theme === "light") {
         setThemeState(me.preferred_theme);
       }
-    } catch {
-      setAuthToken(null);
-      setUser(null);
+    } catch (err) {
+      // Only clear saved session if server explicitly rejects the token (401).
+      // Transient 5xx / Render cold-start / network errors keep the remembered user signed in.
+      if (err instanceof ApiError && err.status === 401) {
+        setAuthToken(null);
+        setStoredUser(null);
+        setUser(null);
+      }
     } finally {
       setLoading(false);
     }
@@ -68,6 +89,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = async (emailOrUsername: string, password: string) => {
     const res = await api.login({ email_or_username: emailOrUsername, password });
     setAuthToken(res.access_token);
+    setStoredUser(res.user);
     setUser(res.user);
     if (res.user.preferred_theme === "dark" || res.user.preferred_theme === "light") {
       setThemeState(res.user.preferred_theme);
@@ -77,12 +99,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const register = async (email: string, username: string, password: string, displayName?: string) => {
     const res = await api.register({ email, username, password, display_name: displayName });
     setAuthToken(res.access_token);
+    setStoredUser(res.user);
     setUser(res.user);
   };
 
   const logout = () => {
     api.logout().catch(() => {});
     setAuthToken(null);
+    setStoredUser(null);
     setUser(null);
   };
 
