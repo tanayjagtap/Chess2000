@@ -27,6 +27,8 @@ from app.schemas.analysis import (
 from app.workers.analysis_worker import (
     _load_cached_position,
     _save_cached_position,
+    is_job_active,
+    mark_job_cancelled,
     resolve_analysis_params,
     schedule_analysis_job,
 )
@@ -117,7 +119,12 @@ async def start_analysis(
             .limit(1)
         ).scalar_one_or_none()
         if existing_job:
-            return _job_to_response(db, existing_job)
+            if existing_job.status == "completed" or is_job_active(existing_job.id):
+                return _job_to_response(db, existing_job)
+            # Clean up stale/orphaned job from a prior server restart
+            existing_job.status = "failed"
+            existing_job.error_message = "Previous analysis was interrupted before completion."
+            db.commit()
 
     job = AnalysisJob(
         user_id=current_user.id,
@@ -218,6 +225,10 @@ def get_job_status(
     job = db.get(AnalysisJob, job_id)
     if not job or job.user_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Analysis job not found.")
+    if job.status in {"queued", "running"} and not is_job_active(job.id):
+        job.status = "failed"
+        job.error_message = "Analysis worker was interrupted. Click Run Stockfish to retry."
+        db.commit()
     return _job_to_response(db, job)
 
 
@@ -296,8 +307,9 @@ def cancel_analysis(
     if job.status in {"completed", "failed", "cancelled"}:
         return {"status": job.status, "message": f"Job is already {job.status}."}
 
+    mark_job_cancelled(job.id)
     job.cancel_requested = True
-    if job.status == "queued":
+    if job.status == "queued" or not is_job_active(job.id):
         job.status = "cancelled"
     db.commit()
     return {"status": "cancelling", "job_id": str(job.id)}

@@ -45,12 +45,22 @@ logger = logging.getLogger(__name__)
 
 # Active asyncio tasks keyed by job UUID string
 _ACTIVE_JOBS: Dict[str, asyncio.Task[None]] = {}
+_CANCELLED_JOBS: set[str] = set()
 
 PRESET_CONFIG = {
-    "quick": {"depth": 12, "time_limit_ms": 600},
-    "standard": {"depth": 18, "time_limit_ms": 1400},
-    "deep": {"depth": 25, "time_limit_ms": 3000},
+    "quick": {"depth": 10, "time_limit_ms": 350},
+    "standard": {"depth": 14, "time_limit_ms": 700},
+    "deep": {"depth": 20, "time_limit_ms": 1500},
 }
+
+
+def is_job_active(job_id: uuid.UUID) -> bool:
+    t = _ACTIVE_JOBS.get(str(job_id))
+    return t is not None and not t.done()
+
+
+def mark_job_cancelled(job_id: uuid.UUID) -> None:
+    _CANCELLED_JOBS.add(str(job_id))
 
 
 def resolve_analysis_params(
@@ -210,18 +220,14 @@ async def run_analysis_job(job_id: uuid.UUID) -> None:
         fens_to_eval: List[str] = [moves[0].fen_before] + [m.fen_after for m in moves]
         eval_results: List[EngineAnalysisResult] = []
 
+        job_key = str(job_id)
+
         def is_cancelled() -> bool:
-            # Fast check without holding long DB transactions
-            check_db = SessionLocal()
-            try:
-                j = check_db.get(AnalysisJob, job_id)
-                return bool(j and j.cancel_requested)
-            finally:
-                check_db.close()
+            return job_key in _CANCELLED_JOBS
 
         for idx, fen in enumerate(fens_to_eval):
             db.refresh(job)
-            if job.cancel_requested:
+            if job.cancel_requested or is_cancelled():
                 job.status = "cancelled"
                 job.completed_at = datetime.now(timezone.utc)
                 db.commit()
@@ -242,10 +248,9 @@ async def run_analysis_job(job_id: uuid.UUID) -> None:
                     _save_cached_position(db, fen, job.depth, job.multipv, res)
 
             eval_results.append(res)
-            if idx > 0:
-                job.completed_plies = idx
-                job.current_depth = res.depth_reached
-                db.commit()
+            job.completed_plies = idx
+            job.current_depth = res.depth_reached
+            db.commit()
 
         # Build GameAnalysis and MoveEvaluation rows
         duration_sec = round((datetime.now(timezone.utc) - start_ts).total_seconds(), 2)
@@ -518,11 +523,13 @@ async def run_analysis_job(job_id: uuid.UUID) -> None:
             db.commit()
     finally:
         _ACTIVE_JOBS.pop(str(job_id), None)
+        _CANCELLED_JOBS.discard(str(job_id))
         db.close()
 
 
 def schedule_analysis_job(job_id: uuid.UUID) -> None:
     key = str(job_id)
+    _CANCELLED_JOBS.discard(key)
     if key in _ACTIVE_JOBS and not _ACTIVE_JOBS[key].done():
         return
     task = asyncio.create_task(run_analysis_job(job_id))

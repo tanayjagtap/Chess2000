@@ -541,9 +541,9 @@ export function AnalyzeGamePage() {
           <div className="inline-flex rounded border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-950">
             {(
               [
-                { id: "quick", label: "d12 Quick" },
-                { id: "standard", label: "d18 Std" },
-                { id: "deep", label: "d25 Deep" },
+                { id: "quick", label: "d10 Quick" },
+                { id: "standard", label: "d14 Std" },
+                { id: "deep", label: "d20 Deep" },
               ] as const
             ).map((opt) => (
               <button

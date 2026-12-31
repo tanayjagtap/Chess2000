@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import queue
 import re
 import subprocess
 import threading
@@ -129,8 +130,20 @@ class StockfishUCIProcess:
         self.threads = threads
         self._proc: Optional[subprocess.Popen[str]] = None
         self._lock = threading.Lock()
+        self._line_queue: queue.Queue[Optional[str]] = queue.Queue()
+        self._reader_thread: Optional[threading.Thread] = None
         self.engine_name = "Stockfish"
         self.engine_version = "unknown"
+
+    def _stdout_reader(self, proc: subprocess.Popen[str], q: queue.Queue[Optional[str]]) -> None:
+        try:
+            assert proc.stdout is not None
+            for raw_line in proc.stdout:
+                q.put(raw_line.rstrip("\r\n").strip())
+        except Exception:
+            pass
+        finally:
+            q.put(None)
 
     def start(self) -> None:
         if self._proc is not None and self._proc.poll() is None:
@@ -139,6 +152,7 @@ class StockfishUCIProcess:
         if not path_obj.exists() and self.binary_path != "stockfish":
             raise FileNotFoundError(f"Stockfish binary not found at: {self.binary_path}")
 
+        self._line_queue = queue.Queue()
         creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self._proc = subprocess.Popen(
             [self.binary_path],
@@ -149,11 +163,20 @@ class StockfishUCIProcess:
             bufsize=1,
             creationflags=creation_flags,
         )
+        self._reader_thread = threading.Thread(
+            target=self._stdout_reader,
+            args=(self._proc, self._line_queue),
+            daemon=True,
+        )
+        self._reader_thread.start()
+
         self._send("uci")
         deadline = time.monotonic() + 30.0
         while time.monotonic() < deadline:
             line = self._readline(timeout=1.0)
             if line is None:
+                if self._proc.poll() is not None:
+                    raise RuntimeError("Stockfish exited during UCI initialization.")
                 continue
             if line.startswith("id name "):
                 full_name = line[len("id name ") :].strip()
@@ -169,7 +192,7 @@ class StockfishUCIProcess:
         self._send(f"setoption name Hash value {self.hash_mb}")
         self._send(f"setoption name Threads value {self.threads}")
         self._send("setoption name MultiPV value 3")
-        self._wait_ready(timeout=15.0)
+        self._wait_ready(timeout=30.0)
 
     def _send(self, cmd: str) -> None:
         if self._proc is None or self._proc.stdin is None:
@@ -178,30 +201,20 @@ class StockfishUCIProcess:
         self._proc.stdin.flush()
 
     def _readline(self, timeout: float = 1.0) -> Optional[str]:
-        if self._proc is None or self._proc.stdout is None:
+        try:
+            return self._line_queue.get(timeout=timeout)
+        except queue.Empty:
             return None
-        result: List[Optional[str]] = [None]
 
-        def _read() -> None:
-            try:
-                assert self._proc is not None and self._proc.stdout is not None
-                line = self._proc.stdout.readline()
-                result[0] = line.strip() if line else None
-            except Exception:
-                result[0] = None
-
-        t = threading.Thread(target=_read, daemon=True)
-        t.start()
-        t.join(timeout)
-        return result[0]
-
-    def _wait_ready(self, timeout: float = 5.0) -> None:
+    def _wait_ready(self, timeout: float = 15.0) -> None:
         self._send("isready")
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             line = self._readline(timeout=0.5)
             if line == "readyok":
                 return
+            if self._proc is not None and self._proc.poll() is not None:
+                raise RuntimeError("Stockfish terminated while waiting for readyok.")
         raise TimeoutError("Stockfish did not respond with readyok.")
 
     def close(self) -> None:
@@ -276,7 +289,7 @@ class StockfishUCIProcess:
             assert self._proc is not None
             try:
                 self._send(f"setoption name MultiPV value {effective_multipv}")
-                self._wait_ready(timeout=5.0)
+                self._wait_ready(timeout=15.0)
                 self._send(f"position fen {fen}")
                 self._send(f"go depth {depth} movetime {movetime_ms}")
 
@@ -447,22 +460,26 @@ class StockfishService:
         cancel_check: Optional[Callable[[], bool]] = None,
         progress_cb: Optional[Callable[[int], None]] = None,
     ) -> EngineAnalysisResult:
-        engine = self._acquire_sync()
-        healthy = True
-        try:
-            return engine.analyze_fen(
-                fen=fen,
-                depth=depth,
-                movetime_ms=movetime_ms,
-                multipv=multipv,
-                cancel_check=cancel_check,
-                progress_cb=progress_cb,
-            )
-        except Exception:
-            healthy = False
-            raise
-        finally:
-            self._release_sync(engine, healthy=healthy)
+        last_exc: Optional[Exception] = None
+        for _attempt in range(2):
+            engine = self._acquire_sync()
+            healthy = True
+            try:
+                return engine.analyze_fen(
+                    fen=fen,
+                    depth=depth,
+                    movetime_ms=movetime_ms,
+                    multipv=multipv,
+                    cancel_check=cancel_check,
+                    progress_cb=progress_cb,
+                )
+            except Exception as exc:
+                healthy = False
+                last_exc = exc
+            finally:
+                self._release_sync(engine, healthy=healthy)
+        assert last_exc is not None
+        raise last_exc
 
     async def analyze_position(
         self,
